@@ -175,15 +175,110 @@ async function renderDetail(id) {
   });
 }
 
+// ---------- [AI로 점검] 결과 표시 ----------
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  node.append(...children);
+  return node;
+}
+
+function renderCheckResult(box, res, form) {
+  const sections = [];
+  const add = (label, ...content) =>
+    sections.push(el("div", { className: "check-item" }, el("h3", { textContent: label }), ...content));
+
+  // 1) 중복 가능성
+  const dup = res.duplicate;
+  add("1. 중복 가능성",
+    el("p", { textContent: dup
+      ? `${dup.is_duplicate ? "중복 가능성이 높습니다" : "중복 가능성은 낮습니다"} (최고 유사도 ${dup.top_score})`
+      : "판단하지 못했습니다." }));
+
+  // 2) 관련 게시글
+  const ul = el("ul", { className: "ref-list" });
+  (res.related_posts || []).forEach((p) => {
+    const a = el("a", { href: `#/posts/${p.post_id}`, textContent: `#${p.post_id} ${p.title}`, target: "_blank" });
+    ul.append(el("li", {}, a, el("span", { className: "muted", textContent: p.score ? ` (유사도 ${p.score})` : "" })));
+  });
+  if (!ul.children.length) ul.append(el("li", { className: "muted", textContent: "관련 게시글이 없습니다." }));
+  add("2. 관련 게시글", ul);
+
+  // 3) 새 글 vs 기존 글 댓글
+  const rec = res.recommendation;
+  const recText = !rec || rec.action === "none" ? "제안 없음"
+    : rec.action === "comment" ? `기존 글 #${rec.target_post_id}에 댓글로 남기는 것을 권장합니다.`
+    : "새 글로 작성하는 것을 권장합니다.";
+  const recNode = el("p", { textContent: `${recText} ${rec && rec.reason ? "— " + rec.reason : ""}` });
+  const recBlock = [recNode];
+  if (rec && rec.action === "comment" && rec.target_post_id) {
+    recBlock.push(el("a", { className: "btn", href: `#/posts/${rec.target_post_id}`, textContent: "해당 글로 이동" }));
+  }
+  add("3. 새 글 작성 vs 기존 글 댓글", ...recBlock);
+
+  // 4) 개선된 제목
+  const titleBlock = [el("p", { textContent: res.improved_title || "제안된 제목이 없습니다." })];
+  if (res.improved_title) {
+    titleBlock.push(el("button", { type: "button", className: "btn", textContent: "제목에 적용",
+      onclick: () => { form.title.value = res.improved_title; toast("제목을 적용했습니다."); } }));
+  }
+  add("4. 개선된 제목", ...titleBlock);
+
+  // 5) 추천 태그 (클릭하면 태그 입력란에 추가)
+  const tagWrap = el("div", { className: "tags" });
+  (res.suggested_tags || []).forEach((t) => {
+    tagWrap.append(el("button", { type: "button", className: "tag tag-btn", textContent: `+ ${t}`,
+      onclick: () => {
+        const cur = form.tags.value.split(",").map((x) => x.trim()).filter(Boolean);
+        if (!cur.includes(t)) cur.push(t);
+        form.tags.value = cur.join(", ");
+      } }));
+  });
+  if (!tagWrap.children.length) tagWrap.textContent = "추천 태그가 없습니다.";
+  add("5. 추천 태그 (클릭해서 추가)", tagWrap);
+
+  // 6) 사용한 Tool
+  add("6. 사용한 Tool", el("p", { textContent: (res.used_tools || []).join(", ") || "없음" }));
+
+  const head = el("p", { className: "check-answer", textContent: res.answer });
+  const fail = res.failures && res.failures.length
+    ? el("p", { className: "error", textContent: "일부 실패: " + res.failures.join("; ") }) : "";
+  box.replaceChildren(head, ...sections, fail);
+}
+
 // ---------- 3) 작성 ----------
 function renderNew() {
   const root = mount("tpl-new");
   const form = $(root, "[data-post-form]");
   const errEl = $(form, "[data-error]");
 
-  $(form, "[data-ai-check]").addEventListener("click", () =>
-    showAiPlaceholder($(form, "[data-ai-box]"), "추후 Agent 점검 기능이 연결됩니다.")
-  );
+  const checkBtn = $(form, "[data-ai-check]");
+  checkBtn.addEventListener("click", async () => {
+    const box = $(form, "[data-ai-box]");
+    errEl.textContent = "";
+    if (!form.title.value.trim() || !form.body.value.trim()) {
+      errEl.textContent = "점검하려면 제목과 본문을 먼저 입력해 주세요.";
+      return;
+    }
+    box.hidden = false;
+    box.className = "ai-box";
+    box.textContent = "Agent가 글을 점검하는 중입니다... (10~30초 걸릴 수 있습니다)";
+    checkBtn.disabled = true;
+    try {
+      const res = await api("/api/agent/run", {
+        method: "POST",
+        body: JSON.stringify({
+          request: "작성 중인 글을 점검해줘",
+          draft: { title: form.title.value, body: form.body.value, tags: form.tags.value },
+        }),
+      });
+      renderCheckResult(box, res, form);
+    } catch (e) {
+      box.textContent = e.message;
+    } finally {
+      checkBtn.disabled = false;
+    }
+  });
 
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();

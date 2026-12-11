@@ -3,6 +3,7 @@
 키는 .env의 GEMINI_API_KEY에서 읽는다. 모델은 환경변수로 바꿀 수 있다.
 """
 import os
+import re
 import time
 
 from dotenv import load_dotenv
@@ -12,7 +13,7 @@ load_dotenv()
 GEN_MODEL = os.environ.get("GEMINI_GEN_MODEL", "gemini-3.5-flash-lite")
 EMBED_MODEL = os.environ.get("GEMINI_EMBED_MODEL", "gemini-embedding-001")
 EMBED_DIM = int(os.environ.get("GEMINI_EMBED_DIM", "768"))
-MAX_RETRIES = 3
+MAX_RETRIES = 4
 EMBED_BATCH = 50
 
 _client = None
@@ -33,8 +34,17 @@ def _get_client():
     return _client
 
 
+def _retry_delay(exc, attempt):
+    """429(분당 한도)는 서버가 알려 준 대기 시간을 따르고, 그 외 일시 오류는 지수 백오프로 기다린다."""
+    msg = str(exc)
+    m = re.search(r"retry(?:Delay)?\D{0,12}(\d+(?:\.\d+)?)\s*s", msg, re.I)
+    if m:
+        return min(float(m.group(1)) + 1, 40)
+    return 15 if getattr(exc, "code", None) == 429 else 2 ** attempt * 2
+
+
 def _retry(fn):
-    """일시적 오류(429/5xx)는 짧게 재시도하고, 그 외에는 바로 LLMError로 변환한다."""
+    """일시적 오류(429/5xx)는 재시도하고, 그 외에는 바로 LLMError로 변환한다."""
     last = None
     for attempt in range(MAX_RETRIES):
         try:
@@ -45,7 +55,7 @@ def _retry(fn):
             last = e
             code = getattr(e, "code", None) or getattr(e, "status_code", None)
             if code in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES - 1:
-                time.sleep(2 ** attempt * 2)
+                time.sleep(_retry_delay(e, attempt))
                 continue
             break
     raise LLMError(f"Gemini 호출 실패: {type(last).__name__}: {str(last)[:200]}") from last

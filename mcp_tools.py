@@ -121,8 +121,8 @@ def get_post(args):
 
 def summarize_thread(args):
     post_id = _int(args, "post_id", minimum=1)
-    _existing_post(post_id)
-    return {"post_id": post_id, "summary": rag.summarize_post(post_id)}
+    post = _existing_post(post_id)
+    return {"post_id": post_id, "title": post["title"], "summary": rag.summarize_post(post_id)}
 
 
 def suggest_tags(args):
@@ -170,6 +170,11 @@ def create_post_draft(args):
             "tags": [str(t).strip().lstrip("#") for t in d.get("tags", [])][:5]}
 
 
+def ask_board(args):
+    question = _str(args, "question", max_len=500)
+    return rag.ask(question)
+
+
 # ---------- 등록부 ----------
 def _schema(props, required):
     return {"type": "object", "properties": props, "required": required}
@@ -210,6 +215,11 @@ TOOLS = {
         "description": "주제와 메모로 새 게시글 초안(제목/본문/태그)을 만든다. 저장은 하지 않는다.",
         "parameters": _schema({"topic": {"type": "string"}, "notes": {"type": "string"}}, ["topic"]),
         "fn": create_post_draft,
+    },
+    "ask_board": {
+        "description": "게시판 글을 근거로 질문에 답한다(RAG). 답변과 참고 게시글(출처)을 돌려준다.",
+        "parameters": _schema({"question": {"type": "string"}}, ["question"]),
+        "fn": ask_board,
     },
 }
 

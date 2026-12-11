@@ -10,6 +10,7 @@ try:
 except ImportError:  # python-dotenv 미설치 시에도 Day 1 기능은 동작
     pass
 
+import agent
 import db
 import llm_client
 import rag
@@ -151,6 +152,23 @@ def api_summarize(post_id):
     if summary is None:
         return jsonify(error="게시글을 찾을 수 없습니다."), 404
     return jsonify(post_id=post_id, summary=summary)
+
+
+@app.post("/api/agent/run")
+def api_agent_run():
+    data = _json_body()
+    request_text = _required_str(data, "request", 1000, "요청")
+    draft = data.get("draft")
+    if draft is not None:
+        if not isinstance(draft, dict):
+            raise ValidationError("draft는 객체여야 합니다.")
+        draft = {"title": str(draft.get("title") or "")[:MAX_TITLE],
+                 "body": str(draft.get("body") or "")[:MAX_BODY],
+                 "tags": draft.get("tags") or []}
+    post_id = data.get("post_id")
+    if post_id is not None and (isinstance(post_id, bool) or not isinstance(post_id, int)):
+        raise ValidationError("post_id는 정수여야 합니다.")
+    return jsonify(agent.run_agent(request_text, draft=draft, post_id=post_id))
 
 
 if __name__ == "__main__":
