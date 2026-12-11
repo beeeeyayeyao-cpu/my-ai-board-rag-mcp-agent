@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>정글 게시판 · AI 도우미</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a href="#/" class="brand">정글 게시판</a>
+    <nav>
+      <a href="#/" data-nav="list">목록</a>
+      <a href="#/new" data-nav="new">글쓰기</a>
+      <a href="#/assistant" data-nav="assistant">AI 도우미</a>
+    </nav>
+  </header>
+
+  <main id="app" class="container"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- 1) 게시글 목록 -->
+  <template id="tpl-list">
+    <div class="page-head">
+      <h1>게시글 목록</h1>
+      <div class="actions">
+        <a class="btn" href="#/assistant">AI 도우미</a>
+        <a class="btn primary" href="#/new">글쓰기</a>
+      </div>
+    </div>
+    <p class="muted" data-count></p>
+    <ul class="post-list" data-list></ul>
+  </template>
+
+  <!-- 2) 게시글 상세 -->
+  <template id="tpl-detail">
+    <article class="card">
+      <div class="page-head">
+        <h1 data-title></h1>
+        <button class="btn ai" type="button" data-ai-summary>AI 요약</button>
+      </div>
+      <p class="meta"><span data-author></span> · <time data-date></time></p>
+      <div class="tags" data-tags></div>
+      <div class="ai-box" data-ai-box hidden></div>
+      <div class="post-body" data-body></div>
+    </article>
+
+    <section class="card">
+      <h2>댓글 <span class="muted" data-comment-count></span></h2>
+      <ul class="comments" data-comments></ul>
+      <form class="form" data-comment-form>
+        <input name="author" placeholder="작성자" maxlength="50" required>
+        <textarea name="body" placeholder="댓글을 입력하세요" rows="3" maxlength="2000" required></textarea>
+        <p class="error" data-error></p>
+        <div class="actions"><button class="btn primary" type="submit">댓글 등록</button></div>
+      </form>
+    </section>
+    <a href="#/" class="back">← 목록으로</a>
+  </template>
+
+  <!-- 3) 게시글 작성 -->
+  <template id="tpl-new">
+    <h1>새 글 작성</h1>
+    <form class="form card" data-post-form>
+      <label>제목<input name="title" maxlength="200" required></label>
+      <label>작성자<input name="author" maxlength="50" required></label>
+      <label>본문<textarea name="body" rows="12" required></textarea></label>
+      <label>태그 <span class="muted">(쉼표로 구분, 예: 운영체제, 스레드)</span><input name="tags"></label>
+      <div class="ai-box" data-ai-box hidden></div>
+      <p class="error" data-error></p>
+      <div class="actions">
+        <button class="btn ai" type="button" data-ai-check>AI로 점검</button>
+        <button class="btn primary" type="submit">저장</button>
+      </div>
+    </form>
+  </template>
+
+  <!-- 4) AI 도우미 -->
+  <template id="tpl-assistant">
+    <h1>AI 도우미</h1>
+    <p class="muted">게시판에 쌓인 글을 바탕으로 질문에 답해 주는 기능입니다. (Day 1: UI 틀만 구성)</p>
+    <form class="form card" data-ask-form>
+      <textarea name="question" rows="3" placeholder="예: 프로세스와 스레드의 차이, 문맥 교환 비용이 궁금해요" required></textarea>
+      <div class="actions"><button class="btn primary" type="submit">질문하기</button></div>
+    </form>
+    <div class="assistant-grid">
+      <section class="card">
+        <h2>답변</h2>
+        <div class="answer muted" data-answer>질문을 입력하면 이곳에 답변이 표시됩니다.</div>
+      </section>
+      <section class="card">
+        <h2>참고 게시글</h2>
+        <ul class="ref-list" data-refs><li class="muted">답변에 사용된 게시글이 이곳에 표시됩니다.</li></ul>
+      </section>
+    </div>
+  </template>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# 환경 변수 / 비밀
+.env
+.env.*
+!.env.example
+
+# DB
+*.db
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# 기타
+.DS_Store
+.vscode/
+.idea/
