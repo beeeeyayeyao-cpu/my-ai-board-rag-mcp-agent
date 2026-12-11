@@ -11,6 +11,8 @@ except ImportError:  # python-dotenv 미설치 시에도 Day 1 기능은 동작
     pass
 
 import db
+import llm_client
+import rag
 
 MAX_TITLE = 200
 MAX_BODY = 10000
@@ -22,6 +24,7 @@ MAX_COMMENT = 2000
 app = Flask(__name__)
 app.json.ensure_ascii = False
 db.init_db()
+rag.init_rag_tables()
 
 
 class ValidationError(Exception):
@@ -84,6 +87,19 @@ def index():
     return render_template("index.html")
 
 
+def _reindex(post_id):
+    """새 글/댓글이 생기면 임베딩을 갱신한다. 실패해도 글 저장은 성공으로 둔다."""
+    try:
+        rag.index_post(post_id)
+    except Exception as e:  # noqa: BLE001
+        app.logger.warning("임베딩 갱신 실패 (post %s): %s", post_id, e)
+
+
+@app.errorhandler(llm_client.LLMError)
+def handle_llm_error(e):
+    return jsonify(error=f"AI 호출에 실패했습니다: {e}"), 502
+
+
 # ---------- API ----------
 @app.get("/api/posts")
 def api_list_posts():
@@ -106,6 +122,7 @@ def api_create_post():
     author = _required_str(data, "author", MAX_AUTHOR, "작성자")
     tags = _parse_tags(data.get("tags"))
     post_id = db.create_post(title, body, author, tags)
+    _reindex(post_id)
     return jsonify(db.get_post(post_id)), 201
 
 
@@ -117,7 +134,23 @@ def api_create_comment(post_id):
     author = _required_str(data, "author", MAX_AUTHOR, "작성자")
     body = _required_str(data, "body", MAX_COMMENT, "댓글 내용")
     comment_id = db.create_comment(post_id, author, body)
+    _reindex(post_id)
     return jsonify(db.get_comment(comment_id)), 201
+
+
+@app.post("/api/rag/ask")
+def api_rag_ask():
+    data = _json_body()
+    question = _required_str(data, "question", 500, "질문")
+    return jsonify(rag.ask(question))
+
+
+@app.post("/api/posts/<int:post_id>/summarize")
+def api_summarize(post_id):
+    summary = rag.summarize_post(post_id)
+    if summary is None:
+        return jsonify(error="게시글을 찾을 수 없습니다."), 404
+    return jsonify(post_id=post_id, summary=summary)
 
 
 if __name__ == "__main__":

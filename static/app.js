@@ -134,9 +134,22 @@ async function renderDetail(id) {
   const comments = [...post.comments];
   renderComments(ul, countEl, comments);
 
-  $(root, "[data-ai-summary]").addEventListener("click", () =>
-    showAiPlaceholder($(root, "[data-ai-box]"), "추후 AI 요약 기능이 연결됩니다.")
-  );
+  const summaryBtn = $(root, "[data-ai-summary]");
+  summaryBtn.addEventListener("click", async () => {
+    const box = $(root, "[data-ai-box]");
+    box.hidden = false;
+    box.textContent = "요약 중입니다...";
+    summaryBtn.disabled = true;
+    try {
+      const res = await api(`/api/posts/${id}/summarize`, { method: "POST" });
+      box.textContent = res.summary;
+      box.style.whiteSpace = "pre-wrap";
+    } catch (e) {
+      box.textContent = e.message;
+    } finally {
+      summaryBtn.disabled = false;
+    }
+  });
 
   const form = $(root, "[data-comment-form]");
   const errEl = $(form, "[data-error]");
@@ -196,15 +209,49 @@ function renderNew() {
   });
 }
 
-// ---------- 4) AI 도우미 (Day 1: UI 틀) ----------
+// ---------- 4) AI 도우미 ----------
 function renderAssistant() {
   const root = mount("tpl-assistant");
   const form = $(root, "[data-ask-form]");
-  form.addEventListener("submit", (ev) => {
+  const answer = $(root, "[data-answer]");
+  const refs = $(root, "[data-refs]");
+  form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const answer = $(root, "[data-answer]");
-    answer.textContent = "추후 AI 답변 기능이 연결됩니다.";
-    toast("추후 AI 답변 기능이 연결됩니다.");
+    const btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    answer.classList.add("muted");
+    answer.textContent = "답변을 생성하는 중입니다...";
+    refs.replaceChildren();
+    try {
+      const res = await api("/api/rag/ask", {
+        method: "POST",
+        body: JSON.stringify({ question: form.question.value }),
+      });
+      answer.classList.remove("muted");
+      answer.textContent = res.answer;
+      if (!res.sources.length) {
+        const li = document.createElement("li");
+        li.className = "muted";
+        li.textContent = "참고할 게시글이 없습니다.";
+        refs.append(li);
+      }
+      res.sources.forEach((src) => {
+        const li = document.createElement("li");
+        const a = document.createElement("a");
+        a.href = `#/posts/${src.post_id}`;
+        a.textContent = `#${src.post_id} ${src.title}`;
+        const score = document.createElement("span");
+        score.className = "muted";
+        score.textContent = ` (유사도 ${src.score})`;
+        li.append(a, score);
+        refs.append(li);
+      });
+    } catch (e) {
+      answer.classList.remove("muted");
+      answer.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
   });
 }
 

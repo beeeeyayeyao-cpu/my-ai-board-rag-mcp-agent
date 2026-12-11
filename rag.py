@@ -146,3 +146,83 @@ if __name__ == "__main__":
     init_rag_tables()
     print("인덱싱:", index_all())
     print("현황:", stats())
+
+
+# ---------- 검색 (Day 3) ----------
+TOP_K = 4
+MIN_SCORE = 0.72   # 코사인 유사도 임계치 (관련 질문 0.76+, 무관 질문 0.67 이하로 실측)
+SECONDARY_MIN = 0.62  # 최고 점수가 임계치를 넘을 때 함께 포함할 최소 점수
+INSUFFICIENT = "관련 게시글 근거가 부족합니다."
+
+
+def _load_chunks():
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT post_id, title, chunk_index, chunk_text, embedding FROM rag_chunks"
+        ).fetchall()
+    return rows
+
+
+def search(question, k=TOP_K, min_score=MIN_SCORE):
+    """질문과 가장 유사한 chunk를 코사인 유사도로 찾는다.
+    같은 게시글의 chunk는 점수가 가장 높은 하나만 남긴다.
+    반환: [{post_id, title, chunk_index, chunk_text, score}, ...] (점수 내림차순)"""
+    rows = _load_chunks()
+    if not rows:
+        return []
+    q = np.asarray(llm_client.get_embedding(question, task_type="RETRIEVAL_QUERY"), dtype=np.float32)
+    q /= (np.linalg.norm(q) or 1.0)
+    mat = np.vstack([blob_to_vec(r["embedding"]) for r in rows])
+    mat = mat / np.clip(np.linalg.norm(mat, axis=1, keepdims=True), 1e-12, None)
+    scores = mat @ q
+
+    best = {}
+    for r, s in zip(rows, scores):
+        if r["post_id"] not in best or s > best[r["post_id"]]["score"]:
+            best[r["post_id"]] = {
+                "post_id": r["post_id"], "title": r["title"], "chunk_index": r["chunk_index"],
+                "chunk_text": r["chunk_text"], "score": float(s),
+            }
+    hits = sorted(best.values(), key=lambda h: h["score"], reverse=True)[:k]
+    # 최고 점수가 임계치를 못 넘으면 근거 없음. 넘으면 보조 하한(SECONDARY_MIN) 이상인 글도 함께 쓴다.
+    if not hits or hits[0]["score"] < min_score:
+        return []
+    return [h for h in hits if h["score"] >= SECONDARY_MIN]
+
+
+# ---------- 질의응답 / 요약 (Day 3) ----------
+ANSWER_SYSTEM = (
+    "너는 개발 학습 게시판의 도우미다. 반드시 제공된 [참고 게시글]에 있는 내용만 근거로 한국어로 간결하게 답한다. "
+    "질문의 일부만 근거가 있으면 근거가 있는 부분만 답하고, 근거가 없는 부분은 '게시글에서 확인되지 않음'이라고 짧게 덧붙인다. "
+    "질문과 관련된 내용이 참고 게시글에 전혀 없을 때에만 정확히 '" + INSUFFICIENT + "' 라고만 답한다. "
+    "추측하거나 게시글에 없는 사실을 지어내지 않는다."
+)
+
+
+def ask(question, k=TOP_K, min_score=MIN_SCORE):
+    """RAG 질의응답. 반환: {answer, sources:[{post_id,title,score}], grounded}"""
+    hits = search(question, k=k, min_score=min_score)
+    if not hits:
+        return {"answer": INSUFFICIENT, "sources": [], "grounded": False}
+
+    context = "\n\n".join(
+        f"[참고 게시글 #{h['post_id']} · {h['title']}]\n{h['chunk_text']}" for h in hits
+    )
+    prompt = f"{context}\n\n[질문]\n{question}\n\n위 참고 게시글만 근거로 답하라."
+    answer = llm_client.generate_text(prompt, system=ANSWER_SYSTEM)
+    grounded = INSUFFICIENT not in answer
+    sources = [{"post_id": h["post_id"], "title": h["title"], "score": round(h["score"], 3)} for h in hits]
+    return {"answer": answer, "sources": sources if grounded else [], "grounded": grounded}
+
+
+def summarize_post(post_id):
+    """게시글 본문과 댓글을 요약한다. 글이 없으면 None."""
+    post = db.get_post(post_id)
+    if post is None:
+        return None
+    doc = post_to_document(post)
+    prompt = (
+        "다음 게시글과 댓글을 한국어로 요약하라.\n"
+        "형식: 1) 핵심 요약 2~3문장 2) 댓글 요약(댓글이 없으면 '댓글 없음').\n\n" + doc
+    )
+    return llm_client.generate_text(prompt, system="너는 게시글 요약 도우미다. 원문에 없는 내용은 추가하지 않는다.")
