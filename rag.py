@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
 CREATE INDEX IF NOT EXISTS idx_rag_chunks_post ON rag_chunks(post_id);
 """
 
-
+#rag_chunks 테이블을 만듭니다(UNIQUE(post_id, chunk_index), 글 삭제 시 CASCADE).
 def init_rag_tables():
     db.init_db()
     with db.get_conn() as conn:
@@ -37,6 +37,8 @@ def init_rag_tables():
 
 
 # ---------- 문서 변환 / chunking ----------
+#제목, 작성자, 태그, 본문, [댓글] 목록을 한 문자열로 합칩니다. 
+#이 문자열이 검색 대상 문서입니다.
 def post_to_document(post):
     """게시글(dict, get_post 결과)을 RAG용 텍스트 한 덩어리로 만든다."""
     tags = ", ".join(post.get("tags") or [])
@@ -53,7 +55,8 @@ def post_to_document(post):
         lines += [f"- {c['author']}: {c['body'].strip()}" for c in comments]
     return "\n".join(lines)
 
-
+#450자 이하면 통째로 반환합니다. 길면 450자 창을 잡되, 뒤쪽 절반 구간에서 줄바꿈/공백을 찾아 거기서 끊고, 
+#다음 시작을 끝-60으로 잡아 겹칩니다. max(end-overlap, start+1)로 무한 루프를 막습니다.
 def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
     """text를 chunk_size 글자 단위로 자르되 overlap만큼 겹친다.
     가능하면 줄바꿈/공백 경계에서 끊어 단어 중간 절단을 줄인다."""
@@ -80,19 +83,23 @@ def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
 
 
 # ---------- 임베딩 직렬화 ----------
+#float32 numpy 배열 -> 바이트.
 def vec_to_blob(vec):
     return np.asarray(vec, dtype=np.float32).tobytes()
 
-
+#바이트 -> float32 numpy 배열.
 def blob_to_vec(blob):
     return np.frombuffer(blob, dtype=np.float32)
 
 
 # ---------- 인덱싱 ----------
+#문서의 SHA-256.
 def _doc_hash(doc):
     return hashlib.sha256(doc.encode("utf-8")).hexdigest()
 
-
+#글이 없으면 chunk를 삭제하고 missing을 반환합니다. 문서 해시가 저장된 값과 같으면 skipped입니다.
+#아니면 chunk를 만들고 "제목\n본문chunk" 를 임베딩한 뒤 기존 chunk를 지우고 새로 넣습니다. 
+#임베딩이 성공한 뒤에만 교체하므로 실패해도 이전 상태가 유지됩니다.
 def index_post(post_id, force=False):
     """게시글 하나를 (재)인덱싱한다. 내용이 그대로면 임베딩 호출 없이 건너뛴다.
     반환: 'skipped' | 'indexed' | 'missing'"""
@@ -123,7 +130,7 @@ def index_post(post_id, force=False):
         )
     return "indexed"
 
-
+#전체 인덱싱과 현황 집계(python rag.py가 이 둘을 실행합니다).
 def index_all(force=False):
     """모든 게시글을 인덱싱한다. 반환: {'indexed': n, 'skipped': n}"""
     init_rag_tables()
@@ -154,7 +161,7 @@ MIN_SCORE = 0.72   # 코사인 유사도 임계치 (관련 질문 0.76+, 무관 
 SECONDARY_MIN = 0.62  # 최고 점수가 임계치를 넘을 때 함께 포함할 최소 점수
 INSUFFICIENT = "관련 게시글 근거가 부족합니다."
 
-
+#모든 chunk 행을 읽습니다.
 def _load_chunks():
     with db.get_conn() as conn:
         rows = conn.execute(
@@ -162,7 +169,8 @@ def _load_chunks():
         ).fetchall()
     return rows
 
-
+#질문 임베딩을 정규화하고, chunk 행렬도 행별로 정규화한 뒤 행렬곱(mat @ q)으로 코사인 유사도를 한 번에 계산합니다. 
+#글별 최고 chunk만 남기고 상위 4개를 고릅니다. 최고 점수가 0.72 미만이면 빈 목록이고, 통과하면 0.62 이상인 글만 반환합니다.
 def search(question, k=TOP_K, min_score=MIN_SCORE):
     """질문과 가장 유사한 chunk를 코사인 유사도로 찾는다.
     같은 게시글의 chunk는 점수가 가장 높은 하나만 남긴다.
@@ -198,7 +206,9 @@ ANSWER_SYSTEM = (
     "추측하거나 게시글에 없는 사실을 지어내지 않는다."
 )
 
-
+#검색 결과가 없으면 LLM을 부르지 않고 "근거 부족"을 반환합니다. 
+#있으면 [참고 게시글 #id · 제목] 형식의 Context와 질문을 프롬프트로 만들어 생성합니다. 
+#답에 "근거 부족" 문구가 있으면 grounded=False로 하고 출처를 비웁니다.
 def ask(question, k=TOP_K, min_score=MIN_SCORE):
     """RAG 질의응답. 반환: {answer, sources:[{post_id,title,score}], grounded}"""
     hits = search(question, k=k, min_score=min_score)
@@ -214,7 +224,7 @@ def ask(question, k=TOP_K, min_score=MIN_SCORE):
     sources = [{"post_id": h["post_id"], "title": h["title"], "score": round(h["score"], 3)} for h in hits]
     return {"answer": answer, "sources": sources if grounded else [], "grounded": grounded}
 
-
+#문서를 만들어 "핵심 요약 + 댓글 요약" 형식으로 요약시킵니다.
 def summarize_post(post_id):
     """게시글 본문과 댓글을 요약한다. 글이 없으면 None."""
     post = db.get_post(post_id)

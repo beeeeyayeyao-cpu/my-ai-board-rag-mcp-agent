@@ -22,7 +22,7 @@ _client = None
 class LLMError(Exception):
     """LLM/임베딩 호출 실패를 하나의 예외로 감싼다."""
 
-
+#처음 한 번만 .env의 GEMINI_API_KEY로 클라이언트를 만들어 재사용합니다
 def _get_client():
     global _client
     if _client is None:
@@ -33,7 +33,8 @@ def _get_client():
         _client = genai.Client(api_key=key)
     return _client
 
-
+#대기 시간을 정합니다. 오류 메시지에 서버가 알려준 재시도 시간이 있으면 
+#그 값(+1초, 최대 40초), 429면 15초, 그 외는 지수 백오프입니다.
 def _retry_delay(exc, attempt):
     """429(분당 한도)는 서버가 알려 준 대기 시간을 따르고, 그 외 일시 오류는 지수 백오프로 기다린다."""
     msg = str(exc)
@@ -42,7 +43,7 @@ def _retry_delay(exc, attempt):
         return min(float(m.group(1)) + 1, 40)
     return 15 if getattr(exc, "code", None) == 429 else 2 ** attempt * 2
 
-
+#429/5xx면 최대 4회 재시도하고, 그 외 오류나 소진 시 LLMError로 통일합니다.
 def _retry(fn):
     """일시적 오류(429/5xx)는 재시도하고, 그 외에는 바로 LLMError로 변환한다."""
     last = None
@@ -60,7 +61,8 @@ def _retry(fn):
             break
     raise LLMError(f"Gemini 호출 실패: {type(last).__name__}: {str(last)[:200]}") from last
 
-
+#빈 프롬프트를 거르고 generate_content를 호출해 텍스트를 반환합니다. 
+#빈 응답도 오류로 봅니다.
 def generate_text(prompt, system=None, temperature=0.3):
     """프롬프트로 텍스트를 생성해 문자열로 반환한다."""
     if not isinstance(prompt, str) or not prompt.strip():
@@ -78,7 +80,7 @@ def generate_text(prompt, system=None, temperature=0.3):
 
     return _retry(call)
 
-
+#텍스트 목록을 50개씩 묶어 임베딩합니다(768차원 지정).
 def get_embeddings(texts, task_type="RETRIEVAL_DOCUMENT"):
     """여러 텍스트를 임베딩해 float 리스트의 리스트로 반환한다."""
     if not texts or not all(isinstance(t, str) and t.strip() for t in texts):
@@ -97,7 +99,7 @@ def get_embeddings(texts, task_type="RETRIEVAL_DOCUMENT"):
         out.extend(_retry(call))
     return out
 
-
+#텍스트 하나용 래퍼. 질문에는 task_type="RETRIEVAL_QUERY"를 씁니다.
 def get_embedding(text, task_type="RETRIEVAL_DOCUMENT"):
     """텍스트 하나를 임베딩한다. 질문 임베딩에는 task_type='RETRIEVAL_QUERY'를 쓴다."""
     return get_embeddings([text], task_type=task_type)[0]

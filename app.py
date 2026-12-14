@@ -27,11 +27,11 @@ app.json.ensure_ascii = False
 db.init_db()
 rag.init_rag_tables()
 
-
+#입력 오류용 예외. 핸들러가 400 응답으로 바꿉니다.
 class ValidationError(Exception):
     pass
 
-
+#문자열이고 공백이 아니며 최대 길이 이하인지 검사하고 strip한 값을 반환합니다.
 def _required_str(data, key, max_len, label):
     value = data.get(key)
     if not isinstance(value, str) or not value.strip():
@@ -41,7 +41,8 @@ def _required_str(data, key, max_len, label):
         raise ValidationError(f"{label}은(는) {max_len}자 이하여야 합니다.")
     return value
 
-
+#태그를 리스트나 쉼표 문자열로 받아 # 제거, 공백/중복 제거, 
+#길이(30자)·개수(10개) 제한을 적용합니다.
 def _parse_tags(raw):
     """태그는 문자열 배열 또는 쉼표 구분 문자열을 허용한다."""
     if raw is None or raw == "":
@@ -62,19 +63,19 @@ def _parse_tags(raw):
         raise ValidationError(f"태그는 최대 {MAX_TAGS}개까지 입력할 수 있습니다.")
     return tags
 
-
+#요청 본문이 JSON 객체인지 확인합니다.
 def _json_body():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         raise ValidationError("JSON 형식의 요청 본문이 필요합니다.")
     return data
 
-
+#입력이 잘못됬을때 Bad Request를 반환하는 ValidationError 핸들러. 
 @app.errorhandler(ValidationError)
 def handle_validation_error(e):
     return jsonify(error=str(e)), 400
 
-
+#404 Not Found 핸들러. 주소가 /api/로 시작하면 JSON으로, 아니면 HTML로 응답합니다.
 @app.errorhandler(404)
 def handle_404(e):
     if request.path.startswith("/api/"):
@@ -83,11 +84,13 @@ def handle_404(e):
 
 
 # ---------- 페이지 (SPA: 화면 전환은 static/app.js의 해시 라우터가 담당) ----------
+#index.html을 내려줍니다.
 @app.get("/")
 def index():
     return render_template("index.html")
 
-
+#글·댓글 저장 후 임베딩을 갱신합니다. 
+#실패해도 예외를 삼키고 경고만 남겨서 저장은 성공으로 유지합니다.
 def _reindex(post_id):
     """새 글/댓글이 생기면 임베딩을 갱신한다. 실패해도 글 저장은 성공으로 둔다."""
     try:
@@ -95,18 +98,19 @@ def _reindex(post_id):
     except Exception as e:  # noqa: BLE001
         app.logger.warning("임베딩 갱신 실패 (post %s): %s", post_id, e)
 
-
+# 502(Gemini 실패) 핸들러.
 @app.errorhandler(llm_client.LLMError)
 def handle_llm_error(e):
     return jsonify(error=f"AI 호출에 실패했습니다: {e}"), 502
 
 
 # ---------- API ----------
+#db.list_posts()를 호출해 글 목록을 JSON으로 반환합니다.
 @app.get("/api/posts")
 def api_list_posts():
     return jsonify(db.list_posts())
 
-
+#db.get_post()를 호출해 글 1개를 JSON으로 반환합니다. 없으면 404
 @app.get("/api/posts/<int:post_id>")
 def api_get_post(post_id):
     post = db.get_post(post_id)
@@ -114,7 +118,7 @@ def api_get_post(post_id):
         return jsonify(error="게시글을 찾을 수 없습니다."), 404
     return jsonify(post)
 
-
+#검증 → db.create_post → _reindex → 201
 @app.post("/api/posts")
 def api_create_post():
     data = _json_body()
@@ -126,7 +130,7 @@ def api_create_post():
     _reindex(post_id)
     return jsonify(db.get_post(post_id)), 201
 
-
+#글 존재 확인 → 검증 → 저장 → _reindex → 201
 @app.post("/api/posts/<int:post_id>/comments")
 def api_create_comment(post_id):
     if not db.post_exists(post_id):
@@ -138,14 +142,14 @@ def api_create_comment(post_id):
     _reindex(post_id)
     return jsonify(db.get_comment(comment_id)), 201
 
-
+#질문 검증 → rag.ask
 @app.post("/api/rag/ask")
 def api_rag_ask():
     data = _json_body()
     question = _required_str(data, "question", 500, "질문")
     return jsonify(rag.ask(question))
 
-
+#rag.summarize_post 게시글 요약
 @app.post("/api/posts/<int:post_id>/summarize")
 def api_summarize(post_id):
     summary = rag.summarize_post(post_id)
