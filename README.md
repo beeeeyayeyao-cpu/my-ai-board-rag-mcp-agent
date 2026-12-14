@@ -88,6 +88,8 @@ python app.py               # http://127.0.0.1:5000
 | `create_post_draft` | 주제와 메모로 새 게시글 초안(제목/본문/태그)을 만든다. 저장은 하지 않는다. | topic, notes |
 | `ask_board` | 게시판 글을 근거로 질문에 답한다(RAG). 답변과 참고 게시글(출처)을 돌려준다. | question |
 
+> **참고**: 이 프로젝트의 MCP는 MCP의 개념(Tool 이름·설명·파라미터 스키마, 입력 검증, 표준 오류, 호출 로그)을 같은 프로세스 안의 파이썬 모듈(`mcp_tools.py`)로 구현한 것입니다. MCP 프로토콜 서버(별도 프로세스, stdio/HTTP 통신)는 사용하지 않으며, Agent가 `call_tool`을 직접 호출합니다.
+
 모든 Tool은 `mcp_tools.call_tool(name, args)`로만 호출하며 공통 규격을 따릅니다.
 - **입력값 검증**: 누락, 타입, 범위, 날짜 형식, 존재하지 않는 ID
 - **표준 응답**: 성공 `{"ok": true, "result": ...}` / 실패 `{"ok": false, "error": "사유"}` (예외를 밖으로 던지지 않음)
