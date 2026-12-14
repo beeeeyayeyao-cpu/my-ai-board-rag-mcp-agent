@@ -38,6 +38,8 @@ python app.py               # http://127.0.0.1:5000
 
 테스트: `python test_day2.py`, `python test_day3.py`, `python test_mcp.py`, `python test_agent.py` (실제 Gemini 호출, 키 필요)
 
+MCP 서버 검증: `python mcp_client_test.py` — 클라이언트가 `mcp_server.py`를 자식 프로세스(stdio)로 실행해 Tool 목록 조회, 정상 호출, 오류 응답을 확인합니다. 서버만 직접 실행하려면 `python mcp_server.py`(표준 입출력으로 대기)입니다.
+
 ## 4. 웹 화면
 
 | 화면 | 주소 | 설명 |
@@ -88,9 +90,9 @@ python app.py               # http://127.0.0.1:5000
 | `create_post_draft` | 주제와 메모로 새 게시글 초안(제목/본문/태그)을 만든다. 저장은 하지 않는다. | topic, notes |
 | `ask_board` | 게시판 글을 근거로 질문에 답한다(RAG). 답변과 참고 게시글(출처)을 돌려준다. | question |
 
-> **참고**: 이 프로젝트의 MCP는 MCP의 개념(Tool 이름·설명·파라미터 스키마, 입력 검증, 표준 오류, 호출 로그)을 같은 프로세스 안의 파이썬 모듈(`mcp_tools.py`)로 구현한 것입니다. MCP 프로토콜 서버(별도 프로세스, stdio/HTTP 통신)는 사용하지 않으며, Agent가 `call_tool`을 직접 호출합니다.
+> **구성**: Tool 로직은 `mcp_tools.py`(스키마, 검증, 표준 오류, 로그)에 있고, 이를 **MCP 프로토콜(stdio)로 노출하는 서버가 `mcp_server.py`** 입니다. 서버는 Tool 로직을 새로 쓰지 않고 `mcp_tools.call_tool`을 그대로 호출합니다. 웹앱의 Agent는 같은 프로세스에서 `call_tool`을 직접 호출하고(MCP 서버를 거치지 않음), 외부 MCP 클라이언트(`mcp_client_test.py`, Claude Desktop 등)는 `mcp_server.py`를 통해 같은 Tool을 사용합니다.
 
-모든 Tool은 `mcp_tools.call_tool(name, args)`로만 호출하며 공통 규격을 따릅니다.
+모든 Tool은 `mcp_tools.call_tool(name, args)`로만 호출하며(MCP 서버도 이 함수를 거침) 공통 규격을 따릅니다.
 - **입력값 검증**: 누락, 타입, 범위, 날짜 형식, 존재하지 않는 ID
 - **표준 응답**: 성공 `{"ok": true, "result": ...}` / 실패 `{"ok": false, "error": "사유"}` (예외를 밖으로 던지지 않음)
 - **호출 로그**: `logs/mcp_calls.log`에 JSON Lines로 시각·Tool 이름·인자·성공 여부·결과 요약 기록
