@@ -26,6 +26,7 @@ class ToolError(Exception):
 
 
 # ---------- 검증 유틸 ----------
+#필수, 타입, 범위를 검사합니다. bool은 int의 하위 타입이라 따로 걸러냅니다.
 def _int(args, key, required=True, minimum=None, maximum=None, default=None):
     v = args.get(key, default)
     if v is None:
@@ -40,7 +41,7 @@ def _int(args, key, required=True, minimum=None, maximum=None, default=None):
         raise ToolError(f"'{key}'은(는) {maximum} 이하여야 합니다.")
     return v
 
-
+#필수, 공백 불가, 타입, 최대 길이를 검사합니다.
 def _str(args, key, required=True, max_len=10000):
     v = args.get(key)
     if v is None or (isinstance(v, str) and not v.strip()):
@@ -54,7 +55,7 @@ def _str(args, key, required=True, max_len=10000):
         raise ToolError(f"'{key}'은(는) {max_len}자 이하여야 합니다.")
     return v
 
-
+#YYYY-MM-DD 형식을 strptime으로 검사합니다.
 def _date(args, key):
     v = _str(args, key, required=False, max_len=10)
     if v is None:
@@ -65,14 +66,14 @@ def _date(args, key):
         raise ToolError(f"'{key}'은(는) YYYY-MM-DD 형식이어야 합니다.")
     return v
 
-
+#글이 없으면 ToolError를 던집니다.
 def _existing_post(post_id):
     post = db.get_post(post_id)
     if post is None:
         raise ToolError(f"id={post_id} 게시글이 존재하지 않습니다.")
     return post
 
-
+#LLM 응답에서 {...}/[...]를 정규식으로 뽑아 JSON으로 해석합니다.
 def _parse_json_block(text):
     m = re.search(r"\{.*\}|\[.*\]", text, re.S)
     if not m:
@@ -84,6 +85,8 @@ def _parse_json_block(text):
 
 
 # ---------- Tool 구현 ----------
+#키워드, 태그, 기간 중 하나 이상이 필요합니다. 최신순 글을 돌며 날짜, 태그, 키워드(제목+본문, 소문자 비교)로
+#거르고 limit개에서 멈춥니다. LLM을 쓰지 않습니다.
 def search_posts(args):
     keyword = _str(args, "keyword", required=False, max_len=100)
     tag = _str(args, "tag", required=False, max_len=30)
@@ -113,18 +116,18 @@ def search_posts(args):
             break
     return {"count": len(results), "posts": results}
 
-
+#id 검증 후 글과 댓글을 반환합니다.
 def get_post(args):
     post_id = _int(args, "post_id", minimum=1)
     return _existing_post(post_id)
 
-
+#rag.summarize_post를 호출합니다. 제목도 같이 반환합니다(요약이 제목을 지어내던 문제를 막으려고).
 def summarize_thread(args):
     post_id = _int(args, "post_id", minimum=1)
     post = _existing_post(post_id)
     return {"post_id": post_id, "title": post["title"], "summary": rag.summarize_post(post_id)}
 
-
+#기존 태그 목록을 프롬프트에 주고 2~4개를 JSON 배열로 받아 정리합니다(# 제거, 중복 제거, 최대 5개).
 def suggest_tags(args):
     title = _str(args, "title", max_len=200)
     body = _str(args, "body", required=False) or ""
@@ -144,7 +147,9 @@ def suggest_tags(args):
             clean.append(t)
     return {"tags": clean[:5]}
 
-
+#제목+본문 800자를 rag.search(min_score=0)로 검색합니다. 
+#0.62 이상은 관련 글, 최고 점수가 0.78 이상이면 중복입니다. 
+#임베딩만 쓰고 생성 모델은 안 씁니다. 
 def detect_duplicate(args):
     title = _str(args, "title", max_len=200)
     body = _str(args, "body", required=False) or ""
@@ -154,7 +159,7 @@ def detect_duplicate(args):
     top = related[0]["score"] if related else 0.0
     return {"is_duplicate": top >= DUPLICATE_SCORE, "top_score": top, "similar_posts": related}
 
-
+#주제와 메모로 {title, body, tags} 초안을 생성합니다. 저장은 하지 않습니다.
 def create_post_draft(args):
     topic = _str(args, "topic", max_len=200)
     notes = _str(args, "notes", required=False, max_len=2000) or ""
@@ -169,13 +174,14 @@ def create_post_draft(args):
     return {"title": str(d["title"]).strip(), "body": str(d["body"]).strip(),
             "tags": [str(t).strip().lstrip("#") for t in d.get("tags", [])][:5]}
 
-
+#rag.ask를 그대로 호출합니다.
 def ask_board(args):
     question = _str(args, "question", max_len=500)
     return rag.ask(question)
 
 
 # ---------- 등록부 ----------
+#이름 → {설명, 파라미터 JSON 스키마, 실행 함수} 딕셔너리.
 def _schema(props, required):
     return {"type": "object", "properties": props, "required": required}
 
